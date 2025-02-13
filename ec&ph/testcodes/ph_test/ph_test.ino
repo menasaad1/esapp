@@ -30,7 +30,7 @@ void setup()
 void loop()
 {
     static unsigned long timepoint = millis();
-    if (millis() - timepoint > 1000U) // Read sensors every second
+    if (millis() - timepoint > 3000U) // Read sensors every second
     {
         timepoint = millis();
         readAllSensors();

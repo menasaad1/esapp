@@ -1,7 +1,7 @@
 void pH(){
 
   static unsigned long timepoint = millis();
-    if (millis() - timepoint > 5000U) // Read sensors every 5 second
+    if (millis() - timepoint > 3000) // Read sensors every 3 second
     {
         timepoint = millis();
         readAllSensors();

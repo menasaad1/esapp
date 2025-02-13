@@ -1,16 +1,23 @@
 #include <SPI.h>
 #include <SD.h>
-
+#include <WiFi.h>
+#include <WebServer.h>
+#include <EEPROM.h>
 // SD card CS pin
 // Custom SPI pins
-#define SD_CS_PIN 15  // CS Pin
-#define SD_MOSI 23    // MOSI Pin
-#define SD_MISO 19    // MISO Pin
+#define SD_CS_PIN 5  // CS Pin 15
+#define SD_MOSI 19    // MOSI Pin 23
+#define SD_MISO 21    // MISO Pin 19
 #define SD_SCK 18     // SCK Pin
 
 SPIClass spi(VSPI);  // Create a custom SPI instance
 
+// Web server instance
+WebServer server(80);
 
+// Access Point credentials
+const char* ap_ssid = "ESP32-AccessPoint";
+const char* ap_password = "12345678"; // At least 8 characters
 // File handle
 File dataFile;
 
@@ -20,8 +27,8 @@ unsigned long oldTimesd = 0;     // Timer for processing dat
 #define RX_PIN2 16
 #define TX_PIN2 17
 //connect esp3
-#define RX_PIN3 26
-#define TX_PIN3 25
+#define RX_PIN3 25
+#define TX_PIN3 26
 HardwareSerial mySerial(1);  // Use UART1 for communication
 HardwareSerial mySerial2(2);  // Use UART1\ for communication
 #define NUM_SENSORS 8 // Number of sensors
@@ -43,7 +50,7 @@ unsigned long oldTimeconnectesp = 0;
 #define BUTTON_BACK  27
 
 // LCD setup (Example for ST7920)
-U8G2_ST7920_128X64_F_SW_SPI lcd(U8G2_R0, /* clock=E (SCLK) */ 2, /* data=Rw (SID) */ 22, /* cs=CS=rw */ 5, /* reset=RST */ 4);
+U8G2_ST7920_128X64_F_SW_SPI lcd(U8G2_R0, /* clock=E (SCLK) */ 2, /* data=Rw (SID) */ 22, /* cs=CS=rw */ 15, /* reset=RST */ 4);
 
 
 
@@ -55,6 +62,7 @@ enum State {
   MAIN_MENU,
   VIEW_SENSORS,
   SENSOR_DETAILS,
+  SENSOR_Avilable,
   SETTINGS,
 };
 State currentState = MAIN_MENU;
@@ -64,23 +72,30 @@ int mainMenuIndex = 0;     // Main menu selection
 int sensorMenuIndex = 0;   // Sensor menu selection
 int sensorMenuOffset = 0;  // Offset for scrolling in "View Sensors"
 
-
+int timesave_sd = EEPROM.read(0);
 ///rtc
 
 #include <I2C_RTC.h>
 
 // Define pins as variables for flexibility
-int SDA_PIN = 33; // Default SDA pin
-int SCL_PIN = 32; // Default SCL pin
-
+int SDA_PIN = 32; // Default SDA pin
+int SCL_PIN = 33; // Default SCL pin
+int hours,minutes,seconds,day,month,year;
 static PCF8563 RTC;
-
-
+#define SOLENOID_PIN 23      // Solenoid valve control pin
+ bool reset_daily_solenoild =false;
+bool check_reset_daily_solenoid =false;
 void setup() {
   Serial.begin(9600);
   // Initialize SPI with custom pins
-  spi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS_PIN);
+  spi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS_PIN);   
+   // Start the Access Point
+    WiFi.softAP(ap_ssid, ap_password);
+ // Set up web server routes
+    server.on("/", HTTP_GET, listFiles);  // List all files and folders
+    server.on("/download", HTTP_GET, handleFileDownload);  // Download a specific file
 
+    server.begin();
   // Initialize SD card
   if (!SD.begin(SD_CS_PIN, spi)) {
     Serial.println("SD card initialization failed!");
@@ -107,67 +122,120 @@ void setup() {
   lcd.setFont(u8g2_font_6x10_tr);
   lcd.clearBuffer();
 
-  pinMode(BUTTON_UP, INPUT_PULLUP);
-  pinMode(BUTTON_DOWN, INPUT_PULLUP);
-  pinMode(BUTTON_OK, INPUT_PULLUP);
-  pinMode(BUTTON_BACK, INPUT_PULLUP);
-
+  pinMode(BUTTON_UP, INPUT_PULLDOWN);
+  pinMode(BUTTON_DOWN, INPUT_PULLDOWN);
+  pinMode(BUTTON_OK, INPUT_PULLDOWN);
+  pinMode(BUTTON_BACK, INPUT_PULLDOWN);
+  pinMode(SOLENOID_PIN, OUTPUT);
   startTime = millis(); // Mock RTC start time
 
   //
    //Initialize I2C with variable pins
   Wire.begin(SDA_PIN, SCL_PIN);
-if (!RTC.begin()) {
-    Serial.println("Failed to initialize PCF8563 RTC! Check connections.");
-    while (1); // Halt if RTC is not detected
-  }
- // Automatically set time using compile-time macros
-  const char* date = __DATE__; // e.g., "Dec 20 2024"
-  const char* time = __TIME__; // e.g., "12:34:56"
+// if (!RTC.begin()) {
+//     Serial.println("Failed to initialize PCF8563 RTC! Check connections.");
+//     while (1); // Halt if RTC is not detected
+//   }
+ RTC.begin();
 
-  // Parse date
-  int day = atoi(date + 4);
-  int year = atoi(date + 7);
-  int month =
-      (strncmp(date, "Jan", 3) == 0) ? 1 :
-      (strncmp(date, "Feb", 3) == 0) ? 2 :
-      (strncmp(date, "Mar", 3) == 0) ? 3 :
-      (strncmp(date, "Apr", 3) == 0) ? 4 :
-      (strncmp(date, "May", 3) == 0) ? 5 :
-      (strncmp(date, "Jun", 3) == 0) ? 6 :
-      (strncmp(date, "Jul", 3) == 0) ? 7 :
-      (strncmp(date, "Aug", 3) == 0) ? 8 :
-      (strncmp(date, "Sep", 3) == 0) ? 9 :
-      (strncmp(date, "Oct", 3) == 0) ? 10 :
-      (strncmp(date, "Nov", 3) == 0) ? 11 :
-      12;
+    Serial.print("Is Clock Running: ");
+    if (RTC.isRunning())
+    {
+        Serial.println("Yes");
+        switch (RTC.getWeek())
+        {
+            case 1: Serial.print("MON");
+            break;
+            case 2: Serial.print("TUE");
+            break;
+            case 3: Serial.print("WED");
+            break;
+            case 4: Serial.print("THU");
+            break;
+            case 5: Serial.print("FRI");
+            break;
+            case 6: Serial.print("SAT");
+            break;
+            case 7: Serial.print("SUN");
+            break;
+        }
+		Serial.print(" ");
+		
+		day=RTC.getDay();
+		month=RTC.getMonth();
+		year=RTC.getYear();
 
-  // Parse time
-  int hour = atoi(time);
-  int minute = atoi(time + 3);
-  int second = atoi(time + 6);
+		if(day<10)
+			Serial.print("0");
 
-  // Set RTC
-  RTC.setYear(year);
-  RTC.setMonth(month);
-  RTC.setDay(day);
-  RTC.setHours(hour);
-  RTC.setMinutes(minute);
-  RTC.setSeconds(second);
+		Serial.print(RTC.getDay());
+		Serial.print("-");
+		if(month<10)
+			Serial.print("0");
+		Serial.print(RTC.getMonth());
+		Serial.print("-");
+		Serial.print(RTC.getYear());
+		Serial.print(" ");
+		
+		hours = RTC.getHours();
+		minutes = RTC.getMinutes(); 
+		seconds = RTC.getSeconds();
+		
+		if(hours<10)
+			Serial.print("0");
+        Serial.print(hours);
+        Serial.print(":");
+		if(minutes<10)
+			Serial.print("0");
+        Serial.print(minutes);
+        Serial.print(":");
+		if(seconds<10)
+			Serial.print("0");
+        Serial.print(RTC.getSeconds());
+        Serial.print("");
+        if (RTC.getHourMode() == CLOCK_H12)
+        {
+            switch (RTC.getMeridiem())
+            {
+                case HOUR_AM:
+                    Serial.print(" AM");
+                    break;
+                case HOUR_PM:
+                    Serial.print(" PM");
+                    break;
+            }   
+        }
+        Serial.println();
+        delay(1000);
+    }       
+    else
+    {
+        delay(250);
 
-  Serial.println("RTC time set to compile-time!");
+        Serial.println("No");
+        Serial.println("Setting Time");
+       // RTC.setHourMode(CLOCK_H12); //Comment if RTC PCF8563
+       // RTC.setHourMode(CLOCK_H24);  
+        RTC.setDateTime(__DATE__, __TIME__);
+        RTC.updateWeek();           //Update Weekdaybased on new date.    
+        Serial.println("New Time Set");
+        Serial.print(__DATE__);
+        Serial.print(" ");
+        Serial.println(__TIME__);
+        RTC.startClock(); //Start the Clock;
+    }
 
 }
 
 void loop() {
   sd();
   LCD();
-  if (millis() - oldTimeconnectesp > 1000) { // Process every 1 second
-  oldTimeconnectesp = millis();
  connect_esp2();
  connect_esp3();
  send_temp_to_esp3();
-  }
+ controlValve();
+ server.handleClient();
+  
 }
 
 

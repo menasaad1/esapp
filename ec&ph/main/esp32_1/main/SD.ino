@@ -1,8 +1,8 @@
 void sd() {
-  const unsigned long UPDATE_INTERVAL = 5000;  // Process every 5 seconds
+
   static unsigned long lastSdUpdateTime = 0;
 
-  if (millis() - lastSdUpdateTime > UPDATE_INTERVAL) {
+  if (millis() - lastSdUpdateTime > timesave_sd *1000) {   // Process every 60 seconds
     lastSdUpdateTime = millis();
 
     // Get current date and time
@@ -31,7 +31,7 @@ void sd() {
     if (dailyFile) {
       // Write headers if the file is new
       if (dailyFile.size() == 0) {
-        dailyFile.println("Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized");
+        dailyFile.println("Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Manual,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized,Automized");
         dailyFile.println("cp11,cp11,cp11,cp11,cp11,cp21,cp21,cp21,cp21,cp21,cp31,cp31,cp31,cp31,cp31,cp41,cp41,cp41,cp41,cp41,cp12,cp12,cp12,cp12,cp12,cp22,cp22,cp22,cp22,cp22,cp32,cp32,cp32,cp32,cp32,cp42,cp42,cp42,cp42,cp42");
         dailyFile.println("T11,FR11,HP11,TDS11,TotalLiters11,T21,FR21,HP21,TDS21,TotalLiters21,"
                           "T31,FR31,HP31,TDS31,TotalLiters31,T41,FR41,HP41,TDS41,TotalLiters41,"
@@ -41,7 +41,12 @@ void sd() {
 
       // Write sensor data
       for (int i = 0; i < NUM_SENSORS; i++) {
-        dailyFile.print(temperatures[i]);
+          if (temperatures[i] <=-10) {
+          dailyFile.print("null");
+        } else {
+          dailyFile.print(temperatures[i]);
+        }
+   
         dailyFile.print(",");  // Temperature
         dailyFile.print(flowRates[i]);
         dailyFile.print(",");  // Flow Rate
@@ -57,7 +62,7 @@ void sd() {
           dailyFile.print(tdsValues[i]);
         }
         dailyFile.print(",");                              // TDS
-        dailyFile.print(totalMilliLitres[i] / 1000.0, 3);  // Total liters for this sensor
+        dailyFile.print((totalMilliLitres[i]/ 1000.0),3);  // Total liters for this sensor
         if (i < NUM_SENSORS - 1) dailyFile.print(",");     // Comma between sensors
       }
 

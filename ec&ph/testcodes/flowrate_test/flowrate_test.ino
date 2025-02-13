@@ -7,7 +7,7 @@ unsigned long totalMilliLitres[NUM_SENSORS] = {0}; // Total volume in mL
 unsigned long oldTime = 0;                       // Timer for processing data
 
 // Sensor pins (adjust pins based on your setup)
-const int sensorPins[NUM_SENSORS] = {2, 3, 4, 5, 6, 7, 8, 9}; // Digital pins for the 8 sensors
+const int sensorPins[NUM_SENSORS] = {15 , 2, 4, 27, 14, 5, 18, 19}; // Digital pins for the 8 sensors
 
 // Forward declarations for ISRs
 void pulseCounter0();
@@ -68,7 +68,7 @@ void printSensorData() {
     Serial.print(": Flow Rate = ");
     Serial.print(flowRates[i], 2); // 2 decimal places
     Serial.print(" mL/s, Total = ");
-    Serial.print(totalMilliLitres[i]);
+    Serial.print(float(totalMilliLitres[i]),1);
     Serial.println(" mL");
   }
   Serial.println("-------------------------------------");

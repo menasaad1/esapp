@@ -1,3 +1,5 @@
+#include <EEPROM.h>
+
 #define TX_PIN 17  // Define TX pin for the transmitter ESP32
 #define RX_PIN 16  // Define RX pin for the receiver ESP32
 HardwareSerial mySerial(1);  // Use UART1 for communication
@@ -9,7 +11,7 @@ HardwareSerial mySerial(1);  // Use UART1 for communication
 
 // Define GPIO pins for 8 sensors
 #define NUM_SENSORS 8
-const int PH_PINS[NUM_SENSORS] = {35, 34, 33, 32, 39, 36, 25, 26};
+const int PH_PINS[NUM_SENSORS] = {34, 35, 32, 33, 25, 26, 27, 14};
 
 DFRobot_ESP_PH ph[NUM_SENSORS]; // Create an instance for each sensor
 float voltage[NUM_SENSORS];     // Store voltages
@@ -21,16 +23,19 @@ float defaultTemperature = 25.0; // Default temperature for compensation
 unsigned long oldtimesenddata = 0;
 //flowRates
 
-#define NUM_SENSORS 8 // Number of sensors
+#define rest_input_auto  12   
+#define rest_input_manul  13   
+#define NUM_SENSORS_flow 10 // Number of sensors
 
 // Arrays to store data for each sensor
-volatile int pulseCounts[NUM_SENSORS] = {0};     // Pulse counts for each sensor
-float flowRates[NUM_SENSORS] = {0};              // Flow rates in mL/s
-unsigned long totalMilliLitres[NUM_SENSORS] = {0}; // Total volume in mL
+volatile int pulseCounts[NUM_SENSORS_flow] = {0};     // Pulse counts for each sensor
+float flowRates[NUM_SENSORS_flow] = {0};              // Flow rates in mL/s
+unsigned long totalMilliLitres[NUM_SENSORS_flow] = {0}; // Total volume in mL
 unsigned long oldTimeflowrate = 0;                       // Timer for processing data
-
+bool reset_daily_solenoid = false;
+ bool check_reset_daily_solenoid = false;
 // Sensor pins (adjust pins based on your setup)
-const int sensorPins[NUM_SENSORS] = {15 , 2, 4, 27, 14, 5, 18, 19}; // Digital pins for the 8 sensors
+const int sensorPins[NUM_SENSORS_flow] = {23 , 22, 21, 19, 18, 5, 4, 2,15 ,39 }; // Digital pins for the 10 sensors
 
 // Forward declarations for ISRs
 void pulseCounter0();
@@ -41,25 +46,57 @@ void pulseCounter4();
 void pulseCounter5();
 void pulseCounter6();
 void pulseCounter7();
+void pulseCounter8();
+void pulseCounter9();
 
 // Array of ISR function pointers
-void (*pulseCounterISRs[NUM_SENSORS])() = {
+void (*pulseCounterISRs[NUM_SENSORS_flow])() = {
     pulseCounter0, pulseCounter1, pulseCounter2, pulseCounter3,
     pulseCounter4, pulseCounter5, pulseCounter6, pulseCounter7
+    , pulseCounter8, pulseCounter9
     };
 
 void setup() {
    Serial.begin(9600);
    mySerial.begin(115200, SERIAL_8N1, RX_PIN, TX_PIN);  // Initialize UART communication
+     pinMode(rest_input_auto, INPUT_PULLDOWN);
+     pinMode(rest_input_manul, INPUT_PULLDOWN);
    // Initialize each sensor's pin and attach its ISR
-  for (int i = 0; i < NUM_SENSORS; i++) {
+  for (int i = 0; i < NUM_SENSORS_flow; i++) {
+    totalMilliLitres[i]= EEPROM.read(i);
     ph[i].begin(); // Initialize each sensor
     temperatures[i] = 0; // Set default temperature
     pinMode(sensorPins[i], INPUT_PULLUP); // Set each sensor pin as input with pull-up
     attachInterrupt(digitalPinToInterrupt(sensorPins[i]), pulseCounterISRs[i], FALLING);
   }
+
 }
   void loop() {
+ //reset input flow rates 
+ if ( digitalRead(rest_input_auto) == HIGH){
+  totalMilliLitres[8] = 0; // automated system
+ }
+  //reset input flow rates 
+ if ( digitalRead(rest_input_manul) == HIGH){
+  totalMilliLitres[9] = 0; // manul system
+ }
+ // reset daily total 
+  if ( reset_daily_solenoid){
+    
+    for(int i = 0; i<NUM_SENSORS;i++){// rest the reads for deaily store in sd 
+
+    totalMilliLitres[i] = 0; // rest total system
+    EEPROM.write(i, totalMilliLitres[i]);
+    EEPROM.commit();
+    }
+    reset_daily_solenoid=false;
+    check_reset_daily_solenoid=true;
+ }else{// store values 
+  for(int i = 0; i<NUM_SENSORS_flow;i++){
+  EEPROM.write(i, totalMilliLitres[i]);
+    EEPROM.commit();
+  }
+ }
  pH();
  FlowRates();
  sendto_esp1();
@@ -82,18 +119,24 @@ void sendto_esp1(){
       mySerial.print(i);
       mySerial.print("]=");
       mySerial.print(phValue[i], 2);
-      mySerial.print(";flowRates[");
+      mySerial.print(";f[");
       mySerial.print(i);
       mySerial.print("]=");
-      mySerial.print(flowRates[i], 2);
-      mySerial.println(";");
-      mySerial.print(";totalMilliLitres[");
+      mySerial.print(float(flowRates[i]), 2);
+      mySerial.print(";t[");
       mySerial.print(i);
       mySerial.print("]=");
-      mySerial.print(totalMilliLitres[i], 2);
+      mySerial.print(int(totalMilliLitres[i]));
       mySerial.println(";");
     }
-
+      mySerial.print("t[8]=");
+      mySerial.print(int(totalMilliLitres[8]));
+      mySerial.print(";t[9]=");
+      mySerial.print(int(totalMilliLitres[9]));
+      mySerial.println(";");
+     mySerial.print("check_reset_daily_solenoid = " );
+      mySerial.print(check_reset_daily_solenoid);
+      mySerial.println(";");
     Serial.println("Data sent to receiver ESP1.");
     Serial.println("====================================");
   }
@@ -109,26 +152,31 @@ while (mySerial.available()) {
 }
 
 void parseData(String data) {
-    int startIndex = 0;
 
-    while ((startIndex = data.indexOf("temperatures[", startIndex)) != -1) {
-        // Extract the sensor index
-        int sensorIndexStart = startIndex + 13; // Length of "temperatures["
-        int sensorIndexEnd = data.indexOf("]", sensorIndexStart);
-        int sensorIndex = data.substring(sensorIndexStart, sensorIndexEnd).toInt();
-
-        // Extract the temperature value
-        int valueStart = data.indexOf("=", sensorIndexEnd) + 1;
-        int valueEnd = data.indexOf(";", valueStart);
-        float temperatureValue = data.substring(valueStart, valueEnd).toFloat();
-
-        // Validate and store the temperature
-        if (sensorIndex >= 0 && sensorIndex < NUM_SENSORS) {
-            temperatures[sensorIndex] = temperatureValue;
-        }
-
-        // Move to the next segment
-        startIndex = valueEnd + 1;
+ for (int i = 0; i < NUM_SENSORS; i++) {
+    // Extract temp
+    String temperaturesStr = extractValue(data, "temperatures[" + String(i) + "]=", ";");
+    if (temperaturesStr.length() > 0) {
+      temperatures[i] = temperaturesStr.toFloat();
+      Serial.println("T"+String(i)+temperatures[i]);
     }
+     
+    }
+    // Extract reset_daily_solenoid 
+  String reset_daily = extractValue(data, "reset_daily_solenoid", ";");
+  if (reset_daily.length() > 0) {
+    reset_daily_solenoid = bool(reset_daily.toInt());
+  }
 }
+// Function to extract a value from the data string between specified start and end markers
+String extractValue(String data, String startMarker, String endMarker) {
+  int startIndex = data.indexOf(startMarker);
+  if (startIndex == -1) return "";  // Return empty string if not found
 
+  int valueStart = startIndex + startMarker.length();
+  int valueEnd = data.indexOf(endMarker, valueStart);
+
+  if (valueEnd == -1) return "";  // Return empty string if no endMarker found
+
+  return data.substring(valueStart, valueEnd);  // Return the extracted value as string
+}
