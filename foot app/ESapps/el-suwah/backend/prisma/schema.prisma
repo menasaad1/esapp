@@ -1,0 +1,156 @@
+// schema.prisma
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  CUSTOMER
+  VENDOR
+  DRIVER
+  ADMIN
+}
+
+enum OrderStatus {
+  CREATED
+  ACCEPTED
+  PREPARING
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CARD
+  CASH
+  WALLET
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  phone     String?  @unique
+  password  String
+  role      Role     @default(CUSTOMER)
+  
+  refreshTokenHash String?
+
+  driverProfile DriverProfile?
+  vendorProfile Vendor?
+
+  orders    Order[]
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("users")
+}
+
+model DriverProfile {
+  id        String @id @default(uuid())
+  user      User   @relation(fields: [userId], references: [id])
+  userId    String @unique
+
+  isOnline  Boolean @default(false)
+  currentLat Float?
+  currentLng Float?
+
+  vehicleType String?
+
+  @@map("driver_profiles")
+}
+
+model Vendor {
+  id        String   @id @default(uuid())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String   @unique // Owner
+
+  name      String
+  image     String?
+  rating    Float    @default(0.0)
+
+  products  Product[]
+  orders    Order[]
+
+  @@map("vendors")
+}
+
+model Product {
+  id          String   @id @default(uuid())
+  vendor      Vendor   @relation(fields: [vendorId], references: [id])
+  vendorId    String
+
+  name        String
+  description String?
+  price       Decimal
+  image       String?
+
+  orderItems  OrderItem[]
+
+  @@map("products")
+}
+
+model Order {
+  id          String      @id @default(uuid())
+  
+  customer    User        @relation(fields: [customerId], references: [id])
+  customerId  String
+
+  vendor      Vendor      @relation(fields: [vendorId], references: [id])
+  vendorId    String
+
+  driverId    String?     // Null until dispatched
+
+  status      OrderStatus @default(CREATED)
+  total       Decimal
+
+  items       OrderItem[]
+  payment     Payment?
+
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([customerId])
+  @@index([vendorId])
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String  @id @default(uuid())
+  order     Order   @relation(fields: [orderId], references: [id])
+  orderId   String
+  
+  product   Product @relation(fields: [productId], references: [id])
+  productId String
+
+  quantity  Int
+  price     Decimal // Snapshot price
+
+  @@map("order_items")
+}
+
+model Payment {
+  id            String        @id @default(uuid())
+  order         Order         @relation(fields: [orderId], references: [id])
+  orderId       String        @unique
+
+  method        PaymentMethod @default(CARD)
+  status        PaymentStatus @default(PENDING)
+  transactionId String?       // Stripe ID
+
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@map("payments")
+}
